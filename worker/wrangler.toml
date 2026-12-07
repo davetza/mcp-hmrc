@@ -1,0 +1,91 @@
+name = "hmrc-mcp"
+main = "src/index.ts"
+compatibility_date = "2026-04-01"
+
+# Disable the default `hmrc-mcp.davetza.workers.dev` URL. Worker is only
+# reachable via the custom domain — closes the back-door route by which a
+# .workers.dev URL could be discovered and bypass any DNS/zone-level controls.
+workers_dev = false
+
+# Custom domain on the example.com zone. The inner HMRC OAuth callback URL is
+# `https://hmrc-mcp.example.com/oauth/hmrc/callback` (register this exact URI
+# as the redirect URI on the HMRC application). The OAuth-protected MCP endpoint
+# is `https://hmrc-mcp.example.com/mcp`.
+routes = [
+  { pattern = "hmrc-mcp.example.com", custom_domain = true },
+]
+
+[vars]
+# Public host used to build the inner-HMRC OAuth callback URL.
+WORKER_PUBLIC_HOST = "hmrc-mcp.example.com"
+
+# HMRC environment: "sandbox" (default, test data) or "production" (real data).
+# Going live is a zero-code flip of this var once HMRC production credentials are
+# approved.
+HMRC_ENV = "sandbox"
+
+# Fraud-prevention header identity for the OTHER_DIRECT connection method.
+# These describe the host that effectively originates the HMRC calls and MUST be
+# accurate — HMRC validates them (see the Test FPH validator API). Non-sensitive
+# values live here as vars; FPH_DEVICE_ID / FPH_MAC_ADDRESSES / FPH_OS_USER_ID
+# are set as secrets (see below).
+FPH_TIMEZONE = "UTC+00:00"
+FPH_CLIENT_USER_AGENT = "Linux/Cloudflare-Workers/Cloudflare/edge"
+FPH_VENDOR_PRODUCT_NAME = "hmrc-mcp"
+FPH_VENDOR_VERSION = "0.1.0"
+# Comma-separated. If the originating host is the Worker edge, supply the egress
+# IP(s) you have agreed represent this software; otherwise the host's LAN IPs.
+FPH_LOCAL_IPS = ""
+
+# KV namespaces — TWO bindings, separated by concern.
+#
+# IMPORTANT: the ids below are PLACEHOLDERS. Create fresh namespaces for THIS
+# worker before deploying — do NOT reuse another worker's namespace:
+#   wrangler kv namespace create OAUTH_KV
+#   wrangler kv namespace create HMRC_KV
+# then paste the returned ids here.
+#
+# OAUTH_KV: Required by @cloudflare/workers-oauth-provider. Holds issued access
+# tokens, refresh tokens, registered clients, PKCE state. The library REQUIRES
+# this exact binding name. Never reuse for app data.
+[[kv_namespaces]]
+binding = "OAUTH_KV"
+id = "REPLACE_WITH_NEW_OAUTH_KV_ID"
+
+# HMRC_KV: Holds the single upstream HMRC token tuple (access + refresh +
+# expiry). Read on every MCP request; refreshed under the in-isolate mutex in
+# core/client.ts. Highly sensitive — this is standing access to authoritative
+# tax data.
+[[kv_namespaces]]
+binding = "HMRC_KV"
+id = "REPLACE_WITH_NEW_HMRC_KV_ID"
+
+# Secrets — set via `wrangler secret put`, never in this file:
+#   wrangler secret put HMRC_CLIENT_ID       — HMRC application client id
+#   wrangler secret put HMRC_CLIENT_SECRET   — HMRC application client secret
+#   wrangler secret put ADMIN_SECRET         — gates /authorize + /oauth/hmrc/start
+#   wrangler secret put STATE_SIGNING_SECRET — HMAC key for inner HMRC CSRF state
+#   wrangler secret put HMRC_NINO            — taxpayer NINO (sandbox: test user's)
+#   wrangler secret put HMRC_UTR             — taxpayer UTR  (sandbox: test user's)
+#   wrangler secret put FPH_DEVICE_ID        — stable device UUID
+#   wrangler secret put FPH_OS_USER_ID       — OS account username
+#   wrangler secret put FPH_MAC_ADDRESSES    — comma-separated MAC address(es)
+
+# Daily cron (04:00 UTC) drives scheduled() in src/index.ts:
+#  - warmTokens: exercises the single-use HMRC refresh-token chain so it never
+#    lapses (HMRC refresh tokens have an 18-month absolute lifetime; daily use
+#    keeps the chain alive with a wide margin).
+#  - OAuth library purge: reaps expired tokens/grants/stale DCR clients.
+[triggers]
+crons = ["0 4 * * *"]
+
+[observability]
+enabled = true
+
+# Workers Rate Limiting (free-tier). 10 requests per 60s, keyed by client IP.
+# Gates /oauth/register to defend OAUTH_KV against DCR flood from a single source.
+[[unsafe.bindings]]
+name = "DCR_RATELIMIT"
+type = "ratelimit"
+namespace_id = "9001"
+simple = { limit = 10, period = 60 }

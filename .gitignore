@@ -1,0 +1,17 @@
+node_modules/
+dist/
+*.log
+.DS_Store
+.env
+.env.local
+
+# Wrangler local dev secrets + state — NEVER commit. `.dev.vars` holds the HMRC
+# client secret, ADMIN_SECRET, STATE_SIGNING_SECRET, and the taxpayer NINO/UTR.
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.wrangler/
+
+# Code-signing / key material
+*.p8
+*.pem
